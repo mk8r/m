@@ -60,7 +60,7 @@
     var aio = new IntersectionObserver(function (es) {
       es.forEach(function (e) { e.target.classList.toggle("is-off", !e.isIntersecting); });
     });
-    $$("[data-anim], .marquee, .cta-band, .hero").forEach(function (el) { aio.observe(el); });
+    $$("[data-anim], .marquee, .cta-band, .hero, .v2-final").forEach(function (el) { aio.observe(el); });
   }
 
   /* ---------- Counters ---------- */
@@ -245,7 +245,7 @@
       es.forEach(function (e) { if (e.isIntersecting) blockers.add(e.target); else blockers.delete(e.target); });
       updM();
     }, { threshold: 0.15 });
-    $$(".hero, .cta-band, .site-footer, .calc-section, .sc-form, .sc-last").forEach(function (t) { mio.observe(t); });
+    $$(".hero, .pg-hero, .cta-band, .v2-final, .site-footer, .calc-section, .sc-form, .sc-last").forEach(function (t) { mio.observe(t); });
     onScrollFns.push(updM);
   }
 
@@ -277,13 +277,22 @@
     });
   }
 
-  /* ---------- ROI Scorecard form: check fields, send to Web3Forms, open the thank-you page ---------- */
-  var scf = $("[data-scorecard-form]");
-  if (scf && w.fetch) {
-    var status = $("[data-form-status]", scf), btn = $("button[type=submit]", scf), btnLabel = $("[data-submit-label]", scf);
+  /* ---------- Scorecard: fill the website field when it arrives from a start form (?website=) ---------- */
+  var preSite = $("[data-lead-form=roi_scorecard] input[name=website]");
+  if (preSite && !preSite.value && w.URLSearchParams) {
+    var siteParam = new URLSearchParams(w.location.search).get("website");
+    if (siteParam) preSite.value = siteParam.trim().slice(0, 200);
+  }
+
+  /* ---------- Lead forms (ROI Scorecard, Contact): check fields, send to our leads Worker, open the thank-you page ---------- */
+  var thanksPage = { roi_scorecard: "/m/roi-scorecard/thank-you/", contact: "/m/contact/thanks/" };
+  var emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/, siteRe = /^(https?:\/\/)?[^\s.]+\.[^\s]{2,}$/i;
+  $$("[data-lead-form]").forEach(function (form) {
+    if (!w.fetch) return;
+    var formName = form.getAttribute("data-lead-form");
+    var status = $("[data-form-status]", form), btn = $("button[type=submit]", form), btnLabel = $("[data-submit-label]", form);
     var label0 = btnLabel.textContent;
-    var emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/, siteRe = /^(https?:\/\/)?[^\s.]+\.[^\s]{2,}$/i;
-    var fields = function () { return $$("input, select", scf).filter(function (el) { return el.type !== "hidden" && el.name !== "botcheck"; }); };
+    var fields = function () { return $$("input, select, textarea", form).filter(function (el) { return el.type !== "hidden" && el.name !== "botcheck" && el.name !== "cf-turnstile-response"; }); };
     var check = function (el) {
       var box = el.closest("[data-field]"); if (!box) return true;
       var v = el.type === "checkbox" ? el.checked : el.value.trim();
@@ -298,34 +307,36 @@
       el.addEventListener("change", function () { if (el.closest(".is-invalid")) check(el); });
     });
     var started = false;
-    scf.addEventListener("focusin", function () {
+    form.addEventListener("focusin", function () {
       if (started) return; started = true;
-      w.dataLayer = w.dataLayer || []; w.dataLayer.push({ event: "form_start", form_name: "roi_scorecard" });
+      w.dataLayer = w.dataLayer || []; w.dataLayer.push({ event: "form_start", form_name: formName });
     });
-    scf.addEventListener("submit", function (e) {
+    var fail = function () {
+      status.textContent = form.dataset.error; status.className = "sc-form__status is-error";
+      btn.disabled = false; btnLabel.textContent = label0;
+      if (w.turnstile) { try { w.turnstile.reset(); } catch (e) {} }
+    };
+    form.addEventListener("submit", function (e) {
       e.preventDefault();
       var bad = fields().filter(function (el) { return !check(el); });
       if (bad.length) { bad[0].focus(); return; }
-      if (scf.botcheck && scf.botcheck.checked) return;
+      if (form.elements.botcheck && form.elements.botcheck.checked) return;
       var data = {};
-      new FormData(scf).forEach(function (v, k) { if (k !== "botcheck" && k !== "redirect") data[k] = v; });
+      new FormData(form).forEach(function (v, k) { if (k !== "botcheck") data[k] = v; });
       data.page = w.location.pathname;
-      btn.disabled = true; btnLabel.textContent = scf.dataset.sending; status.textContent = ""; status.className = "sc-form__status";
-      fetch(scf.action, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(data) })
+      btn.disabled = true; btnLabel.textContent = form.dataset.sending; status.textContent = ""; status.className = "sc-form__status";
+      fetch(form.action, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(data) })
         .then(function (r) { return r.json(); })
         .then(function (res) {
           if (!res || !res.success) throw new Error("not sent");
           w.dataLayer = w.dataLayer || [];
-          w.dataLayer.push({ event: "generate_lead", form_name: "roi_scorecard", business_type: data.business_type, country: data.country, monthly_ad_spend: data.monthly_ad_spend });
-          status.textContent = scf.dataset.success; status.classList.add("is-ok");
-          setTimeout(function () { w.location.href = "/m/roi-scorecard/thank-you/"; }, 600);
+          w.dataLayer.push({ event: "generate_lead", form_name: formName, business_type: data.business_type || "", country: data.country || "", monthly_ad_spend: data.monthly_ad_spend || "" });
+          status.textContent = form.dataset.success; status.classList.add("is-ok");
+          setTimeout(function () { w.location.href = thanksPage[formName] || "/"; }, 600);
         })
-        .catch(function () {
-          status.textContent = scf.dataset.error; status.classList.add("is-error");
-          btn.disabled = false; btnLabel.textContent = label0;
-        });
+        .catch(fail);
     });
-  }
+  });
 
   /* ---------- Results filter tabs ---------- */
   var filt = $("[data-filters]");
